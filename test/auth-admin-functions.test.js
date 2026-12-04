@@ -48,6 +48,10 @@ test('classifyLayer: functions-ingress by sb-error-code header or by an UPPER_SN
 
 test('classifyLayer: gateway', () => {
   assert.equal(classifyLayer({ path: '/auth/v1/admin/users', headers: {}, body: GATEWAY_NO_KEY }), 'gateway');
+  // Observed on staging: the gateway sets sb-error-code outside /functions/v1 too.
+  const noKey = { message: 'No API key found in request' };
+  const header = { 'sb-error-code': 'UNAUTHORIZED_MISSING_API_KEY' };
+  assert.equal(classifyLayer({ path: '/auth/v1/admin/users', headers: header, body: noKey }), 'gateway');
 });
 
 test('classifyLayer: gotrue by error_code, or by msg with a numeric code, under /auth/v1', () => {
@@ -60,10 +64,12 @@ test('classifyLayer: storage by statusCode or error under /storage/v1', () => {
   assert.equal(classifyLayer({ path: '/storage/v1/bucket', headers: {}, body: { statusCode: '403', error: 'Unauthorized', message: 'm' } }), 'storage');
   assert.equal(classifyLayer({ path: '/storage/v1/bucket', headers: {}, body: { error: 'x' } }), 'storage');
   assert.equal(classifyLayer({ path: '/auth/v1/x', headers: {}, body: { error: 'x' } }), 'unknown');
+  // Observed on staging: GET /storage/v1/bucket returned 200 with [].
+  assert.equal(classifyLayer({ path: '/storage/v1/bucket', headers: {}, body: [] }), 'storage');
 });
 
 test('classifyLayer: unknown for a missing, empty or non-object body', () => {
-  for (const body of [null, {}, [], 'text', 5]) {
+  for (const body of [null, {}, 'text', 5]) {
     assert.equal(classifyLayer({ path: '/storage/v1/bucket', headers: {}, body }), 'unknown');
   }
 });

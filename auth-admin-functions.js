@@ -58,13 +58,15 @@ function classifyLayer({ path, headers, body }) {
   const b = isObject(body) ? body : {};
   const under = (prefix) => path.startsWith(prefix);
   if ('authorization_present' in b) return 'function';
-  if (headers?.[SB_ERROR_HEADER]) return 'functions-ingress';
+  if (under('/functions/v1') && headers?.[SB_ERROR_HEADER]) return 'functions-ingress';
   if (under('/functions/v1') && typeof b.code === 'string' && UPPER_SNAKE_RE.test(b.code) && 'message' in b) {
     return 'functions-ingress';
   }
   if ('message' in b && 'hint' in b) return 'gateway';
   if (under('/auth/v1') && ('error_code' in b || (typeof b.msg === 'string' && typeof b.code === 'number'))) return 'gotrue';
-  if (under('/storage/v1') && ('statusCode' in b || 'error' in b)) return 'storage';
+  if (under('/storage/v1') && (Array.isArray(body) || 'statusCode' in b || 'error' in b)) return 'storage';
+  // Outside /functions/v1 the gateway also sets sb-error-code (e.g. UNAUTHORIZED_MISSING_API_KEY).
+  if (headers?.[SB_ERROR_HEADER]) return 'gateway';
   return 'unknown';
 }
 
