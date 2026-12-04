@@ -1,5 +1,6 @@
 const dns = require('node:dns');
 const { runChecks } = require('../checks');
+const { GROUP: AUTH_ADMIN_FUNCTIONS_GROUP } = require('../auth-admin-functions');
 const {
   JIT_ROLE,
   SUPABASE_URL_INFO,
@@ -205,7 +206,7 @@ async function runDiagnostics(req) {
     },
     end_user: endUser,
   };
-  const checks = await runChecks(data, server.ctx, { exclude: ['cross_tenant'] });
+  const checks = await runChecks(data, server.ctx, { exclude: ['cross_tenant', AUTH_ADMIN_FUNCTIONS_GROUP] });
   return { data, checks };
 }
 

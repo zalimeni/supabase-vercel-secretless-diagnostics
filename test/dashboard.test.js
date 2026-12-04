@@ -43,7 +43,8 @@ function loadDashboard(storage = {}) {
   const document = { createElement: fakeNode, getElementById: (id) => (nodes[id] ??= fakeNode()), querySelectorAll: () => [] };
   const run = new Function('document', 'localStorage', 'fetch', 'location', 'history', 'window', `${SCRIPT}\nreturn { get results() { return results; } };`);
   const page = run(document, localStorage, fetchImpl, { hash: '', pathname: '/', search: '' }, { replaceState() {} }, { addEventListener() {} });
-  const urls = () => pending.map((p) => p.url);
+  // The auth admin and functions group has its own tests in auth-admin-functions.test.js.
+  const urls = () => pending.map((p) => p.url).filter((url) => url !== '/api/auth-admin-functions');
   async function respond(prefix, response) {
     const call = pending.find((p) => p.url.startsWith(prefix) && !p.done);
     assert.ok(call, `no pending call for ${prefix}: ${urls().join(', ')}`);

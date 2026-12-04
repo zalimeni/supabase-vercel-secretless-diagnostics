@@ -3,6 +3,7 @@ const { RESYNC_HINT } = require('./pooler');
 const {
   SERVICES: CROSS_TENANT_SERVICES, JIT_PROBES, evaluateService, describeVariants, evaluateJitProbe, gatewayCoverage,
 } = require('./cross-tenant');
+const { GROUP: AUTH_ADMIN_FUNCTIONS_GROUP, CASES: AUTH_ADMIN_FUNCTIONS_CASES, evaluateCase } = require('./auth-admin-functions');
 const { FORWARD_HEADER, VARIANTS, notForwardedReason, isForwarded, worstStatus } = require('./gateway-variants');
 
 // Expectations from "Vercel Marketplace OIDC" (Vercel OIDC secretless spec, Nov 18).
@@ -134,6 +135,7 @@ function buildContext(data, ctx, env, nowMs) {
     crossTenant: data.cross_tenant ?? null,
     crossTenantS3: data.cross_tenant_s3 ?? null,
     gatewayV2: data.gateway_v2 ?? null,
+    authAdminFunctions: data.auth_admin_functions ?? null,
   };
 }
 
@@ -229,6 +231,28 @@ function crossTenantJitCheck(probe) {
       }
       const notes = rows.filter((r) => r.note).map((r) => `${r.target}: ${r.note}`).join('; ');
       return pass(probe.expected, rows, notes || undefined);
+    },
+  };
+}
+
+const needAuthAdminFunctions = (c) => {
+  const d = c.authAdminFunctions;
+  if (!d) return skip('The auth admin and functions probes were not run.');
+  return d.skipped ? skip(d.skipped) : null;
+};
+
+function authAdminFunctionsCaseCheck(def) {
+  return {
+    id: def.id,
+    group: AUTH_ADMIN_FUNCTIONS_GROUP,
+    description: def.request,
+    run: (c) => {
+      const s = needAuthAdminFunctions(c);
+      if (s) return s;
+      const observed = c.authAdminFunctions.cases?.[def.id];
+      if (!observed) return skip('This case was not run.');
+      if (observed.skipped) return skip(observed.skipped);
+      return evaluateCase(def, observed);
     },
   };
 }
@@ -873,6 +897,23 @@ const CHECKS = [
         .join('; '));
     },
   },
+  {
+    id: 'auth_admin_functions_tokens',
+    group: AUTH_ADMIN_FUNCTIONS_GROUP,
+    description: 'Resource tokens T (default role) and T_pg (role postgres): first 12 characters and unverified iss, sub, role, environment',
+    run: (c) => {
+      const s = needAuthAdminFunctions(c);
+      if (s) return s;
+      const { tokens } = c.authAdminFunctions;
+      const expected = 'T and T_pg minted';
+      const failed = Object.entries(tokens).filter(([, t]) => t.error);
+      if (failed.length) {
+        return fail(expected, tokens, failed.map(([name, t]) => `${name} was not minted: ${t.error}${t.status ? ` (HTTP ${t.status})` : ''}`).join('; '));
+      }
+      return pass(expected, tokens);
+    },
+  },
+  ...AUTH_ADMIN_FUNCTIONS_CASES.map(authAdminFunctionsCaseCheck),
 ];
 
 async function runOne(check, c, deps) {

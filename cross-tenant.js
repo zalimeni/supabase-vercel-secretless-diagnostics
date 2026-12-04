@@ -696,6 +696,7 @@ module.exports = {
   isLegacyAnonKey,
   runCrossTenant,
   runCrossTenantS3,
+  redact,
   evaluateService,
   describeVariants,
   evaluateJitProbe,

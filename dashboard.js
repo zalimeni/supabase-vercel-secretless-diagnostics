@@ -53,7 +53,7 @@ module.exports = `<!DOCTYPE html>
   </header>
   <main id="checks"><p class="meta">Loading…</p></main>
   <details>
-    <summary>Raw responses (<a href="/api/diagnostics">/api/diagnostics</a>, <a href="/api/cross-tenant">/api/cross-tenant</a>, <a href="/api/cross-tenant-s3">/api/cross-tenant-s3</a>)</summary>
+    <summary>Raw responses (<a href="/api/diagnostics">/api/diagnostics</a>, <a href="/api/cross-tenant">/api/cross-tenant</a>, <a href="/api/cross-tenant-s3">/api/cross-tenant-s3</a>, <a href="/api/auth-admin-functions">/api/auth-admin-functions</a>)</summary>
     <pre id="raw"></pre>
   </details>
   <script>
@@ -66,11 +66,16 @@ module.exports = `<!DOCTYPE html>
       id: 'cross_tenant_storage_s3', group: 'cross_tenant', description: 'Storage S3 on other tenants', status: 'pending',
       detail: 'Loading… (waiting for target region)', placeholder: true,
     };
+    const AUTH_ADMIN_FUNCTIONS_PLACEHOLDER = {
+      id: 'auth_admin_and_functions', group: 'auth_admin_and_functions', description: 'Auth admin and Edge Functions checks',
+      status: 'pending', detail: 'Loading…', placeholder: true,
+    };
     let results = [];
     let diagnosticsResults = null;
     let crossTenantResults = [CROSS_TENANT_PLACEHOLDER];
     let s3Results = [S3_PLACEHOLDER];
-    const raw = { diagnostics: null, cross_tenant: null, cross_tenant_s3: null };
+    let authAdminFunctionsResults = [AUTH_ADMIN_FUNCTIONS_PLACEHOLDER];
+    const raw = { diagnostics: null, cross_tenant: null, cross_tenant_s3: null, auth_admin_functions: null };
     let filter = STATUSES.includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
 
     function el(tag, attrs = {}, ...children) {
@@ -221,6 +226,16 @@ module.exports = `<!DOCTYPE html>
       document.getElementById('summary').replaceChildren(...pills);
     }
 
+    async function loadAuthAdminFunctions() {
+      try {
+        const { checks } = await fetchJson('/api/auth-admin-functions', 'auth_admin_functions');
+        authAdminFunctionsResults = checks.results;
+      } catch (err) {
+        authAdminFunctionsResults = [{ ...AUTH_ADMIN_FUNCTIONS_PLACEHOLDER, status: 'warn', detail: 'Failed to load the auth admin and Edge Functions checks: ' + err.message }];
+      }
+      update();
+    }
+
     // The S3 check goes after cross_tenant_storage, or at the end of the group.
     function crossTenantGroup() {
       const at = crossTenantResults.findIndex((r) => r.id === 'cross_tenant_storage');
@@ -230,7 +245,7 @@ module.exports = `<!DOCTYPE html>
 
     function update() {
       if (!diagnosticsResults) return;
-      results = [...diagnosticsResults, ...crossTenantGroup()];
+      results = [...diagnosticsResults, ...crossTenantGroup(), ...authAdminFunctionsResults];
       renderSummary();
       render();
     }
@@ -294,6 +309,7 @@ module.exports = `<!DOCTYPE html>
     function load() {
       loadDiagnostics();
       loadCrossTenantGroup();
+      loadAuthAdminFunctions();
     }
 
     window.addEventListener('hashchange', () => {

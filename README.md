@@ -258,6 +258,58 @@ The gateway version comes from the `sb-gateway-version` response header. The val
 
 Vercel mints resource tokens only for teams on an allow list. Tenant A (this deployment's Vercel team) must be on an allow-listed team, or no token is minted and the cross-tenant checks are skipped.
 
+## Auth admin and Edge Functions checks
+
+These checks show how Vercel Integration resource tokens behave when they are sent to Supabase Auth admin, Edge Functions and Storage. The checks send a fixed set of HTTP requests to this deployment's `SUPABASE_URL`. Each case is one row in the group `auth_admin_and_functions`. The row shows the HTTP status, the layer that answered, the error code fields of the body (`code`, `error_code`, `error`, `statusCode`), a short message and the `sb-error-code` response header.
+
+The endpoint is `GET /api/auth-admin-functions`. It is handled by [`api/auth-admin-functions.js`](./api/auth-admin-functions.js). The cases are in [`auth-admin-functions.js`](./auth-admin-functions.js). The group is not part of `/api/diagnostics`. The dashboard loads it separately.
+
+Mint the tokens in a production deployment of the base project. The endpoint mints the tokens from the Vercel OIDC token of the deployment. A preview deployment or a local run gets no matching resource, and the rows are skipped. The endpoint needs `MARKETPLACE_RESOURCE_ID` and `SUPABASE_PUBLISHABLE_KEY`.
+
+The tokens are:
+
+- `T`: the resource token minted without a role. The gateway default role is `service_role`.
+- `T_pg`: the resource token minted with role `postgres`.
+- `P`: the publishable key (`SUPABASE_PUBLISHABLE_KEY`).
+
+The first row shows the tokens. For each token, it shows the first 12 characters and the claims `iss`, `sub`, `role` and `environment`, which are decoded and not verified. No other part of a token appears in a result. Each response body is redacted with the tokens and `P` before it is kept.
+
+Each row compares the answer with a prediction. Bodies of `POST` requests are `{}` with `content-type: application/json`.
+
+| Case | Request | Prediction |
+|---|---|---|
+| `A1` | `GET /auth/v1/admin/users?per_page=1`, `Authorization: Bearer T`, `apikey: P` | `403` from GoTrue, `error_code` `bad_jwt`, message starts with `invalid JWT: unable to parse or verify signature` |
+| `A2` | Same as `A1`, without `apikey` | The gateway rejects the request (missing API key) |
+| `A3` | `GET /auth/v1/admin/users?per_page=1`, `apikey: P`, no `Authorization` | GoTrue rejects the caller as not admin. `error_code` is not `bad_jwt` |
+| `A4` | Same as `A1`, with `Bearer T_pg` | `403` from GoTrue, `error_code` `bad_jwt` |
+| `F1` | `POST /functions/v1/probe-verify`, `Authorization: Bearer T` | `401` from the Edge Functions ingress, `code` `UNAUTHORIZED_ASYMMETRIC_JWT`, message `Invalid JWT` |
+| `F2` | Same as `F1`, with `apikey: P` | Same as `F1` |
+| `F3` | `POST /functions/v1/probe-noverify`, `Authorization: Bearer T` | `200` from the function. `authorization_claims.iss` starts with `https://integrations.vercel.com/`. `sb_api_key_present` is `false` |
+| `F4` | `POST /functions/v1/probe-verify`, `apikey: P`, no `Authorization` | `200` from the function (flag on), or `401` with `UNAUTHORIZED_NO_AUTH_HEADER` (flag off). Both pass. The detail shows which one happened |
+| `S1` | `GET /storage/v1/bucket`, `Authorization: Bearer T`, `apikey: P` | No prediction. The row has status `warn` and records the outcome |
+
+A row fails when the answer does not match its prediction. The detail gives the first difference. A row is skipped when a token it needs was not minted. The detail then shows the mint error.
+
+The layer of an answer is one of these values:
+
+- `function`: the body has the key `authorization_present`.
+- `functions-ingress`: the response has the header `sb-error-code`, or the path is under `/functions/v1` and the body is `{code, message}` with an upper-case snake-case `code`.
+- `gateway`: the body has `message` and `hint`.
+- `gotrue`: the path is under `/auth/v1` and the body has `error_code`, or `msg` with a numeric `code`.
+- `storage`: the path is under `/storage/v1` and the body has `statusCode` or `error`.
+- `unknown`: none of the above.
+
+### Deploy the probe functions
+
+The cases `F1` to `F4` call two Edge Functions in [`supabase/functions/`](./supabase/functions/). Both functions return the same JSON: the name of the function, whether the `Authorization` and `apikey` headers are present, the claims `iss`, `sub`, `role` and `environment` of the `Authorization` token (decoded, not verified), whether the `sb-api-key` header is present, and the sorted names of the request headers. They never return a header value or a token.
+
+`probe-noverify` has `verify_jwt = false` in [`supabase/config.toml`](./supabase/config.toml). `probe-verify` keeps the default. Deploy them to the base project:
+
+```sh
+supabase functions deploy probe-verify
+supabase functions deploy probe-noverify --no-verify-jwt
+```
+
 ## Enable JIT by hand (temporary)
 
 The JIT checks need JIT access and SSL enforcement on the Supabase project. The platform will enable both automatically for Vercel Marketplace resources, but it does not do this yet:

@@ -3,6 +3,7 @@ const { getVercelOidcToken } = require('@vercel/functions/oidc');
 const { Client } = require('pg');
 const { runChecks } = require('./checks');
 const { poolerLoginParams } = require('./pooler');
+const { runAuthAdminFunctions, GROUP: AUTH_ADMIN_FUNCTIONS_GROUP } = require('./auth-admin-functions');
 const { runCrossTenant, runCrossTenantS3, isLegacyAnonKey } = require('./cross-tenant');
 const { parsePoolerHints, parseRegionHints } = require('./pooler-discovery');
 const { GATEWAY_HEADER, variantHeaders, normalizeGatewayVersion } = require('./gateway-variants');
@@ -330,6 +331,33 @@ async function runCrossTenantDiagnostics(req) {
   return { data, checks };
 }
 
+// Runs the auth admin and Edge Functions probes. T is the default-role token. T_pg is the token with role
+// postgres, which resolveJitCredential mints.
+async function runAuthAdminFunctionsDiagnostics(req) {
+  const server = await resolveServerCredential(req);
+  const jit = await resolveJitCredential(server);
+  const tokens = { T: server.ctx?.resourceToken, T_pg: jit.token };
+  let probes;
+  if (!SUPABASE_URL_INFO.valid) {
+    probes = { skipped: 'Supabase URL is missing or invalid.' };
+  } else if (!server.ctx?.oidcToken) {
+    probes = { skipped: 'Not on the Vercel OIDC path: no Vercel OIDC token.' };
+  } else {
+    probes = await runAuthAdminFunctions({
+      baseUrl: SUPABASE_URL,
+      apikey: firstEnv(ANON_KEY_ENV_VARS)?.value,
+      tokens,
+      tokenErrors: {
+        T: server.error && { error: server.error.message, status: server.error.status ?? null },
+        T_pg: !jit.token && { error: jit.info.error ?? jit.info.skipped, status: jit.info.status ?? null },
+      },
+    });
+  }
+  const data = { auth_admin_functions: probes };
+  const checks = await runChecks(data, server.ctx, { include: [AUTH_ADMIN_FUNCTIONS_GROUP] });
+  return { data, checks };
+}
+
 const S3_CHECK_ID = 'cross_tenant_storage_s3';
 const S3_KEY_ENV_VARS = ['SUPABASE_ANON_KEY', 'NEXT_PUBLIC_SUPABASE_ANON_KEY'];
 
@@ -394,5 +422,6 @@ module.exports = {
   noJitTokenResult,
   runCrossTenantDiagnostics,
   runCrossTenantS3Diagnostics,
+  runAuthAdminFunctionsDiagnostics,
   serve,
 };
